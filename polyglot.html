@@ -1,0 +1,1099 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polyglot code runner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;700&family=Space+Grotesk:wght@700&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<style>
+/* VOICE: a quiet, exact workbench. The tool is the page; no decoration.
+   IDEA: a lab bench of labelled bottles: pick a language, pour in a script, read what comes out.
+   PICTURE: the editor and console themselves, open mid-use on a working script.
+   COLOUR+TYPE: black and white plus one mint field (#b8f5d0); Space Grotesk 700, Inter, JetBrains Mono for code.
+   LAYOUT: mint band (title, language rail) over editor | input+output; stacks below 900px. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b0b0b);--ink:light-dark(#0b0b0b,#ededed);--mut:light-dark(#6a6a6a,#8f8f8f);--line:light-dark(#e2e2e2,#262626);--panel:light-dark(#fff,#121212);--soft:light-dark(#f4f4f2,#171717);--mint:#b8f5d0;--band:light-dark(#b8f5d0,#0b0b0b);--bandink:light-dark(#0b0b0b,#b8f5d0);--acc:light-dark(#08703f,#b8f5d0);--err:light-dark(#c8371e,#ff8a75)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+button,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.mono,code,pre,textarea.code{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<style>
+.top{background:var(--band);color:var(--bandink);padding-bottom:18px;border-bottom:1px solid var(--line)}
+.top h1{font:700 clamp(32px,5vw,46px)/1.05 "Space Grotesk",Inter,sans-serif;margin:0 0 8px;letter-spacing:-.01em}
+.top p{margin:0 0 18px;max-width:66ch;font-size:16px}
+.rail{display:flex;gap:8px;flex-wrap:wrap}
+.chip{min-height:44px;padding:0 16px;border-radius:999px;border:1px solid light-dark(#0b0b0b,#3a3a3a);background:light-dark(#fff,#141414);color:var(--ink);font-weight:600;font-size:15px;white-space:nowrap}
+.chip:hover{border-color:var(--ink)}
+.chip[aria-selected=true]{background:light-dark(#0b0b0b,#b8f5d0);color:light-dark(#fff,#0b0b0b);border-color:transparent}
+.chip.off{border-style:dashed;color:var(--mut)}.chip.off[aria-selected=true]{color:light-dark(#fff,#0b0b0b);opacity:.7}
+@media(max-width:600px){.rail{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-inline:calc(-1*max(4vw,16px));padding-inline:max(4vw,16px)}.rail::-webkit-scrollbar{display:none}.chip{flex:none}}
+</style>
+<header class="band top">
+  <h1>Polyglot</h1>
+  <p>Write a script in any of fourteen languages and run it here. Each compiler or interpreter downloads into your browser the first time you use it, so your code never leaves this page.</p>
+  <div class="rail" id="rail" role="tablist" aria-label="Language"></div>
+</header>
+
+<style>
+.bench{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px;padding:16px max(4vw,16px) 8px;max-width:1500px;margin:0 auto}
+@media(max-width:900px){.bench{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+.bar{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 14px;border-bottom:1px solid var(--line);background:var(--soft);flex-wrap:wrap}
+.bar .name{font-weight:600}.bar .note{color:var(--mut);font-size:13px;flex:1 1 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ghost{min-height:44px;padding:0 12px;border:0;border-radius:8px;background:none;color:var(--ink);font-size:14px;font-weight:600}
+.ghost:hover{background:light-dark(#e9e9e6,#222)}
+.ghost[aria-pressed=true]{background:light-dark(#e2e2de,#262626)}
+.edwrap{height:min(58vh,620px);min-height:300px;position:relative}
+.edwrap textarea.code{position:absolute;inset:0;width:100%;height:100%;border:0;padding:12px 14px;resize:none;background:var(--panel);font-size:14px;line-height:1.6;tab-size:4}
+.CodeMirror{height:100%;font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-size:14px;line-height:1.6;background:var(--panel);color:var(--ink)}
+.CodeMirror-gutters{background:var(--panel);border-right:1px solid var(--line)}
+.CodeMirror-linenumber{color:var(--mut)}.CodeMirror-cursor{border-left:2px solid var(--ink)}
+.CodeMirror-selected,.CodeMirror-focused .CodeMirror-selected{background:light-dark(#d7f8e4,#1f3a2b)!important}
+.CodeMirror-matchingbracket{color:var(--acc)!important;text-decoration:underline}
+.cm-s-default .cm-keyword,.cm-s-default .cm-def{font-weight:700;color:var(--ink)}
+.cm-s-default .cm-string,.cm-s-default .cm-string-2,.cm-s-default .cm-number,.cm-s-default .cm-atom{color:var(--acc)}
+.cm-s-default .cm-comment{color:var(--mut);font-style:italic}
+.cm-s-default .cm-builtin,.cm-s-default .cm-meta,.cm-s-default .cm-tag,.cm-s-default .cm-attribute,.cm-s-default .cm-qualifier,.cm-s-default .cm-bracket{color:light-dark(#3d3d3d,#cfcfcf);font-weight:600}
+.cm-s-default .cm-variable,.cm-s-default .cm-variable-2,.cm-s-default .cm-property,.cm-s-default .cm-operator{color:var(--ink)}
+.cm-s-default .cm-variable-3,.cm-s-default .cm-type{color:light-dark(#3d3d3d,#cfcfcf)}.cm-s-default .cm-error{color:var(--err)}
+.runbar{display:flex;align-items:center;gap:10px;padding:10px;border-top:1px solid var(--line);flex-wrap:wrap}
+.run{display:inline-flex;align-items:center;gap:10px;min-height:48px;padding:0 22px;border:0;border-radius:10px;background:var(--mint);color:#0b0b0b;font-weight:700;font-size:16px}
+.run:hover{filter:brightness(.95)}.run:disabled{opacity:.55;cursor:default}
+.run kbd{font:600 12px Inter,sans-serif;opacity:.65}
+@media (pointer:coarse){.run kbd{display:none}}
+.stop{min-height:48px;padding:0 16px;border:1px solid var(--line);border-radius:10px;background:none;font-weight:600;display:inline-flex;align-items:center;gap:8px}
+.stop:disabled{opacity:.4;cursor:default}
+.status{color:var(--mut);font-size:14px;flex:1 1 200px;display:flex;align-items:center;gap:8px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--line);flex:none}
+.busy .dot{background:var(--acc);animation:pulse 1s ease-in-out infinite}
+.ok .dot{background:var(--acc)}.bad .dot{background:var(--err)}
+@keyframes pulse{50%{opacity:.25}}
+.side{display:grid;grid-template-rows:auto minmax(0,1fr);gap:16px}
+.stdin{border:0;padding:10px 14px;height:96px;resize:vertical;background:var(--panel);font-size:14px;line-height:1.5}
+.out{margin:0;padding:12px 14px;min-height:260px;height:100%;max-height:min(70vh,720px);overflow:auto;font-size:13.5px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel)}
+.out.nowrap{white-space:pre;overflow-wrap:normal}
+.out .e{color:var(--err)}.out .i{color:var(--mut)}.out .hint{color:var(--mut);font-family:Inter,sans-serif;font-size:15px;white-space:normal}
+</style>
+<main class="bench">
+  <section class="card" aria-label="Editor">
+    <div class="bar">
+      <span class="name mono" id="fname">main.py</span>
+      <span class="note" id="enote"></span>
+      <button class="ghost" id="reset" type="button">Example</button>
+      <button class="ghost" id="copy" type="button">Copy</button>
+    </div>
+    <div class="edwrap"><textarea class="code" id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Code"></textarea></div>
+    <div class="runbar">
+      <button class="run" id="run" type="button"><svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path d="M1 1.5v13l12-6.5z" fill="currentColor"/></svg>Run <kbd id="kbd">Ctrl+Enter</kbd></button>
+      <button class="stop" id="stop" type="button" disabled><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect width="12" height="12" rx="2" fill="currentColor"/></svg>Stop</button>
+      <span class="status" id="status" role="status"><span class="dot"></span><span id="stext">Ready</span></span>
+    </div>
+  </section>
+  <section class="side">
+    <div class="card">
+      <div class="bar"><label class="name" for="stdin">Input</label><span class="note">Standard input: each line feeds one read (input(), gets, Scanner…)</span></div>
+      <textarea class="stdin mono" id="stdin" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+    </div>
+    <div class="card">
+      <div class="bar"><span class="name">Output</span><span class="note" id="onote"></span>
+        <button class="ghost" id="wrap" type="button" aria-pressed="true">Wrap</button>
+        <button class="ghost" id="ocopy" type="button">Copy</button>
+        <button class="ghost" id="clear" type="button">Clear</button>
+      </div>
+      <pre class="out" id="out" aria-live="polite"><span class="hint">Press Run. The first run of a language downloads its engine (sizes are listed below); after that your browser keeps it.</span></pre>
+    </div>
+  </section>
+</main>
+
+<style>
+.foot{max-width:1500px;margin:0 auto;padding-top:8px}
+.foot details{border-top:1px solid var(--line);padding:14px 0}
+.foot summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+.foot table{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}
+.foot th{text-align:start;font-weight:600;color:var(--mut);border-bottom:1px solid var(--line);padding:8px 10px 8px 0}
+.foot td{border-bottom:1px solid var(--line);padding:9px 10px 9px 0;vertical-align:top}
+.foot td.num{text-align:end;white-space:nowrap}.foot th.num{text-align:end}
+.foot p{color:var(--mut);font-size:14px;max-width:80ch;margin:10px 0 0}
+</style>
+<footer class="band foot">
+  <details open>
+    <summary>What runs each language</summary>
+    <table class="stack"><thead><tr><th>Language</th><th>Engine</th><th class="num">First download</th><th>Good to know</th></tr></thead><tbody id="engines"></tbody></table>
+    <p id="mode"></p>
+    <p>Programs run in a sandbox in this tab: they can't reach the internet or your files, and Input is handed over up front (there are no live prompts). Stop ends a runaway program. Your script and input for each language are kept in this browser only.</p>
+  </details>
+</footer>
+
+<script type="text/plain" id="wsrc">
+'use strict';
+const CDN = 'https://cdn.jsdelivr.net/npm/';
+let buf = '', bufK = 'o', total = 0, cut = false, timer = 0, lastPost = -1e9;
+function flush() { clearTimeout(timer); timer = 0; if (buf) { postMessage({ t: 'out', s: buf, k: bufK }); buf = ''; lastPost = performance.now(); } }
+function emit(s, k) {
+  s = String(s); if (!s || cut) return;
+  total += s.length;
+  if (total > 2e6) { cut = true; flush(); postMessage({ t: 'out', s: '\n… output stopped at 2 MB\n', k: 'i' }); return; }
+  if (k !== bufK) { flush(); bufK = k; }
+  buf += s;
+  if (buf.length > 8192 || performance.now() - lastPost > 50) flush(); else if (!timer) timer = setTimeout(flush, 50);
+}
+const out = s => emit(s, 'o'), err = s => emit(s, 'e'), info = s => emit(s, 'i');
+const status = s => postMessage({ t: 'status', s });
+/* a few libraries look for a page; give them an empty one */
+function fakeDom() {
+  self.window = self;
+  if (!self.HTMLDocument) self.HTMLDocument = function () {};
+  if (!self.document) self.document = { querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, getElementsByTagName: () => [], createElement: () => ({ style: {}, setAttribute() {}, appendChild() {}, addEventListener() {} }), addEventListener() {}, removeEventListener() {}, body: null, documentElement: { style: {} }, baseURI: self.location.href, readyState: 'complete' };
+}
+let got = 0, lastTick = 0;
+const ofetch = self.fetch.bind(self);
+self.fetch = async (...a) => {
+  const r = await ofetch(...a);
+  if (!r.body || r.status < 200 || r.status > 599 || [204, 205, 304].includes(r.status)) return r;
+  const body = r.body.pipeThrough(new TransformStream({
+    transform(c, ctl) { got += c.byteLength; const now = Date.now(); if (now - lastTick > 150) { lastTick = now; postMessage({ t: 'bytes', n: got }); } ctl.enqueue(c); },
+    flush() { postMessage({ t: 'bytes', n: got }); }
+  }));
+  const nr = new Response(body, { status: r.status, statusText: r.statusText, headers: r.headers });
+  Object.defineProperty(nr, 'url', { value: r.url });
+  return nr;
+};
+function reader(stdin) {
+  const lines = String(stdin).replace(/\r/g, '').split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  let i = 0;
+  return { line: () => (i < lines.length ? lines[i++] : null), rest: () => { const r = lines.slice(i).join('\n'); i = lines.length; return r; } };
+}
+function fmt(v, d = 0, seen = new WeakSet()) {
+  if (typeof v === 'string') return d ? "'" + v.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n') + "'" : v;
+  if (typeof v === 'bigint') return v + 'n';
+  if (typeof v === 'function') return '[Function ' + (v.name || '(anonymous)') + ']';
+  if (typeof v === 'symbol') return v.toString();
+  if (v === null || typeof v !== 'object') return String(v);
+  if (v instanceof Error) return v.stack && d === 0 ? v.stack : v.name + ': ' + v.message;
+  if (seen.has(v)) return '[Circular]';
+  if (d > 4) return Array.isArray(v) ? '[Array]' : '[Object]';
+  seen.add(v);
+  const f = x => fmt(x, d + 1, seen);
+  let r;
+  if (Array.isArray(v)) r = v.length ? '[ ' + v.slice(0, 100).map(f).join(', ') + (v.length > 100 ? ', … ' + (v.length - 100) + ' more' : '') + ' ]' : '[]';
+  else if (v instanceof Map) r = 'Map(' + v.size + ') { ' + [...v].slice(0, 100).map(([k, x]) => f(k) + ' => ' + f(x)).join(', ') + ' }';
+  else if (v instanceof Set) r = 'Set(' + v.size + ') { ' + [...v].slice(0, 100).map(f).join(', ') + ' }';
+  else if (v instanceof Date) r = isNaN(v) ? 'Invalid Date' : v.toISOString();
+  else if (v instanceof RegExp) r = String(v);
+  else if (ArrayBuffer.isView(v)) r = v.constructor.name + '(' + v.length + ') [ ' + Array.from(v.slice(0, 50)).join(', ') + ' ]';
+  else {
+    const ks = Object.keys(v), name = v.constructor && v.constructor !== Object ? (v.constructor.name || '') + ' ' : '';
+    r = ks.length ? name + '{ ' + ks.slice(0, 100).map(k => (/^[A-Za-z_$][\w$]*$/.test(k) ? k : "'" + k + "'") + ': ' + f(v[k])).join(', ') + ' }' : name + '{}';
+  }
+  seen.delete(v);
+  return r;
+}
+const show = a => a.map(x => fmt(x)).join(' ');
+function tableOf(data) {
+  if (!data || typeof data !== 'object') return fmt(data) + '\n';
+  const rows = Object.entries(data), cols = [];
+  for (const [, r] of rows) if (r && typeof r === 'object') for (const k of Object.keys(r)) if (!cols.includes(k)) cols.push(k);
+  const head = ['(index)', ...(cols.length ? cols : ['Values'])];
+  const body = rows.map(([k, r]) => [k, ...(cols.length ? cols.map(c => (r && c in r ? fmt(r[c], 1) : '')) : [fmt(r, 1)])]);
+  return grid(head, body, head.map(() => false)) + '\n';
+}
+function grid(head, body, num) {
+  const w = head.map((h, i) => Math.max(h.length, ...body.map(r => r[i].length)));
+  const pad = (s, i) => (num[i] ? s.padStart(w[i]) : s.padEnd(w[i]));
+  const line = r => ' ' + r.map(pad).join(' │ ');
+  return [line(head), w.map((n, i) => '─'.repeat(n + (i < w.length - 1 ? 2 : 1))).join('┼'), ...body.map(line)].join('\n');
+}
+const con = {
+  log: (...a) => out(show(a) + '\n'), info: (...a) => out(show(a) + '\n'), debug: (...a) => out(show(a) + '\n'),
+  warn: (...a) => err(show(a) + '\n'), error: (...a) => err(show(a) + '\n'), dir: v => out(fmt(v) + '\n'),
+  table: v => out(tableOf(v)), clear() {}, assert: (c, ...a) => { if (!c) err('Assertion failed' + (a.length ? ': ' + show(a) : '') + '\n'); },
+  time() { this._t = performance.now(); }, timeEnd(l = 'default') { out(l + ': ' + (performance.now() - (this._t || 0)).toFixed(2) + ' ms\n'); }
+};
+function jsErr(e) {
+  if (!(e instanceof Error)) return 'Uncaught ' + fmt(e, 1) + '\n';
+  const m = /<anonymous>:(\d+):(\d+)/.exec(e.stack || '');
+  return e.name + ': ' + e.message + (m ? '  (line ' + (m[1] - 2) + ')' : '') + '\n';
+}
+const AF = (async () => {}).constructor;
+async function runJS(js, stdin) {
+  const rd = reader(stdin);
+  let fn;
+  try { fn = new AF('console', 'input', 'readline', js); } catch (e) { err(e.name + ': ' + e.message + '\n'); return false; }
+  try { await fn(con, rd.line, rd.line); return true; } catch (e) { err(jsErr(e)); return false; }
+}
+self.addEventListener('unhandledrejection', e => { e.preventDefault(); err(jsErr(e.reason)); });
+self.addEventListener('error', e => { e.preventDefault(); err((e.error ? jsErr(e.error) : e.message + '\n')); });
+
+const LUA_PRELUDE = `
+io = io or {}
+local w, r, ra = __jsw, __jsr, __jsall
+__jsw, __jsr, __jsall = nil, nil, nil
+function print(...)
+  local n, t = select('#', ...), {}
+  for i = 1, n do t[i] = tostring((select(i, ...))) end
+  w(table.concat(t, '\\t') .. '\\n')
+end
+local function rd(f)
+  f = tostring(f or 'l'):gsub('^%*', '')
+  local c = f:sub(1, 1)
+  if c == 'n' then local l = r() return l and tonumber(l)
+  elseif c == 'a' then return ra() or ''
+  elseif c == 'L' then local l = r() return l and l .. '\\n'
+  else return r() end
+end
+io.read = function(...)
+  local n = select('#', ...)
+  if n == 0 then return rd() end
+  local res = {}
+  for i = 1, n do res[i] = rd((select(i, ...))) end
+  return table.unpack(res, 1, n)
+end
+io.write = function(...)
+  for i = 1, select('#', ...) do w(tostring((select(i, ...)))) end
+  return io.stdout
+end
+io.lines = function() return function() return r() end end
+`;
+
+function sqlTable(cols, rows) {
+  const cell = v => (v === null ? 'NULL' : v instanceof Uint8Array ? '<blob ' + v.length + ' B>' : String(v));
+  const num = cols.map((c, i) => rows.length > 0 && rows.every(r => typeof r[i] === 'number' || r[i] === null));
+  return grid(cols, rows.map(r => r.map(cell)), num) + '\n(' + rows.length + (rows.length === 1 ? ' row)' : ' rows)') + '\n';
+}
+function pyErr(e) {
+  const lines = String(e && e.message || e).split('\n'), keep = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (/^  File "\/lib\//.test(lines[i])) { while (i + 1 < lines.length && /^    /.test(lines[i + 1])) i++; continue; }
+    keep.push(lines[i]);
+  }
+  return keep.join('\n').replace(/\n*$/, '\n');
+}
+
+const ENGINES = {
+  async js() { return { run: runJS }; },
+  async typescript() {
+    status('Loading the TypeScript compiler');
+    importScripts(CDN + 'typescript@5.9.3/lib/typescript.js');
+    return {
+      run(code, stdin) {
+        const r = ts.transpileModule(code, { reportDiagnostics: true, fileName: 'main.ts', compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleDetection: ts.ModuleDetectionKind.Force } });
+        if (r.diagnostics && r.diagnostics.length) {
+          for (const d of r.diagnostics) {
+            const p = d.file && d.start != null ? d.file.getLineAndCharacterOfPosition(d.start) : null;
+            err((p ? 'Line ' + (p.line + 1) + ': ' : '') + ts.flattenDiagnosticMessageText(d.messageText, '\n') + '\n');
+          }
+          return false;
+        }
+        return runJS(r.outputText.replace(/^export \{\};?\s*$/m, ''), stdin);
+      }
+    };
+  },
+  async coffee() {
+    status('Loading the CoffeeScript compiler');
+    importScripts(CDN + 'coffeescript@2.7.0/lib/coffeescript-browser-compiler-legacy/coffeescript.js');
+    return {
+      run(code, stdin) {
+        let js;
+        try { js = CoffeeScript.compile(code, { bare: true }); } catch (e) { err(String(e.toString ? e.toString() : e).replace(/^\[stdin\]:?/, 'Line ') + '\n'); return false; }
+        return runJS(js, stdin);
+      }
+    };
+  },
+  async python() {
+    status('Loading Python');
+    importScripts(CDN + 'pyodide@0.29.5/pyodide.js');
+    status('Starting Python');
+    const py = await loadPyodide({ indexURL: CDN + 'pyodide@0.29.5/', packageBaseUrl: 'https://cdn.jsdelivr.net/pyodide/v0.29.5/full/' });
+    const d1 = new TextDecoder(), d2 = new TextDecoder();
+    py.setStdout({ isatty: true, write: b => { out(d1.decode(b, { stream: true })); return b.length; } });
+    py.setStderr({ isatty: true, write: b => { err(d2.decode(b, { stream: true })); return b.length; } });
+    return {
+      async run(code, stdin) {
+        const rd = reader(stdin);
+        py.setStdin({ stdin: () => { const l = rd.line(); return l === null ? undefined : l + '\n'; } });
+        try { await py.loadPackagesFromImports(code, { messageCallback: m => status(m), errorCallback: m => info(m + '\n') }); } catch (e) { info('Could not load a package: ' + (e.message || e) + '\n'); }
+        status('Running');
+        const g = py.globals.get('dict')();
+        g.set('__name__', '__main__');
+        try { await py.runPythonAsync(code, { globals: g, filename: 'main.py' }); return true; }
+        catch (e) { err(pyErr(e)); return false; }
+        finally { try { py.runPython('import sys\nsys.stdout.flush()\nsys.stderr.flush()'); } catch (e) {} g.destroy(); }
+      }
+    };
+  },
+  async ruby() {
+    status('Loading Ruby');
+    const base = CDN + '@ruby/3.4-wasm-wasi@2.10.1/dist/';
+    importScripts(base + 'browser.umd.js');
+    const res = await fetch(base + 'ruby+stdlib.wasm');
+    if (!res.ok) throw new Error('Ruby download failed (HTTP ' + res.status + ')');
+    status('Compiling Ruby');
+    const mod = await WebAssembly.compile(await res.arrayBuffer());
+    console.log = s => out(s); console.warn = s => err(s);
+    return {
+      async run(code, stdin) {
+        const { vm } = await self['ruby-wasm-wasi'].DefaultRubyVM(mod, { consolePrint: true });
+        const hex = Array.from(new TextEncoder().encode(stdin), b => b.toString(16).padStart(2, '0')).join('');
+        vm.eval('require "stringio"\n$stdin = StringIO.new(["' + hex + '"].pack("H*").force_encoding("UTF-8"))\n$stdout.sync = true\n$stderr.sync = true');
+        status('Running');
+        try { vm.eval(code); return true; }
+        catch (e) { err(String(e && e.message || e).replace(/^eval:/gm, 'main.rb:').replace(/\n-e:in 'Kernel\.eval'/g, '').replace(/\n*$/, '\n')); return false; }
+      }
+    };
+  },
+  async lua() {
+    status('Loading Lua');
+    importScripts(CDN + 'wasmoon@1.16.0/dist/index.js');
+    const factory = new wasmoon.LuaFactory(CDN + 'wasmoon@1.16.0/dist/glue.wasm');
+    console.log = (...a) => out(a.join(' ') + '\n'); console.warn = console.error = (...a) => err(a.join(' ') + '\n');
+    await factory.getLuaModule();
+    return {
+      async run(code, stdin) {
+        const L = await factory.createEngine(), rd = reader(stdin);
+        L.global.set('__jsw', s => out(String(s)));
+        L.global.set('__jsr', () => rd.line());
+        L.global.set('__jsall', () => rd.rest());
+        L.global.set('__src', code);
+        try { await L.doString(LUA_PRELUDE); status('Running'); await L.doString('local f, e = load(__src, "=main.lua") __src = nil if not f then error(e, 0) end return f()'); return true; }
+        catch (e) { err(String(e && e.message || e).split('\n').filter(x => !/\[string "/.test(x)).join('\n').replace(/\n*$/, '\n')); return false; }
+        finally { L.global.close(); }
+      }
+    };
+  },
+  async sql() {
+    status('Loading SQLite');
+    importScripts(CDN + 'sql.js@1.16.0/dist/sql-wasm-inline.js');
+    const SQL = await initSqlJs();
+    return {
+      run(code) {
+        const db = new SQL.Database();
+        try {
+          for (const st of db.iterateStatements(code)) {
+            const cols = st.getColumnNames(), rows = [];
+            while (st.step()) rows.push(st.get());
+            if (cols.length) out(sqlTable(cols, rows) + '\n');
+            else {
+              const verb = st.getSQL().trim().split(/\s+/)[0].toUpperCase(), n = db.getRowsModified();
+              if (/^(INSERT|UPDATE|DELETE|REPLACE)$/.test(verb)) info(verb + ' · ' + n + (n === 1 ? ' row\n' : ' rows\n'));
+            }
+          }
+          return true;
+        } catch (e) { err('Error: ' + (e.message || e) + '\n'); return false; }
+        finally { db.close(); }
+      }
+    };
+  },
+  async clang() {
+    status('Loading Clang');
+    importScripts(CDN + '@live-codes/clang-wasm@0.3.0/dist/clang-wasm.global.js');
+    const comps = {};
+    return {
+      async run(code, stdin, lang) {
+        const id = lang === 'c' ? 'c' : 'cpp';
+        let loadMs = 0;
+        if (!comps[id]) {
+          const t = performance.now();
+          comps[id] = await clangWasm.createCompiler(id, { baseUrl: CDN + '@live-codes/clang-wasm@0.3.0/assets/', onProgress: v => status('Loading Clang · ' + Math.round(v * 100) + '%') });
+          loadMs = performance.now() - t;
+        }
+        status('Compiling');
+        const r = await comps[id].run(code, stdin);
+        if (r.errors && r.errors.length) err(r.errors.join('\n') + '\n');
+        if (r.output) out(r.output);
+        if (r.exitCode === null || r.exitCode === undefined) return false;
+        if (r.exitCode) info('\nexit code ' + r.exitCode + '\n');
+        return { ok: r.exitCode === 0, loadMs, note: r.compileMs != null ? 'compile ' + ms(r.compileMs) + ', run ' + ms(r.runMs || 0) : '' };
+      }
+    };
+  },
+  async php() {
+    status('Loading PHP');
+    fakeDom();
+    const { PhpWeb } = await import(CDN + 'php-wasm@0.2.0/PhpWeb.mjs');
+    const php = new PhpWeb({ version: '8.4' });
+    const text = d => (Array.isArray(d) ? d.join('') : String(d ?? ''));
+    php.addEventListener('output', e => out(text(e.detail)));
+    php.addEventListener('error', e => err(text(e.detail)));
+    await php.binary;
+    let first = true;
+    return {
+      async run(code, stdin) {
+        if (!first) await php.refresh();
+        first = false;
+        if (!/<\?php/.test(code)) code = '<?php\n' + code;
+        /* CLI-style handles, added on the same line so error line numbers still match */
+        code = code.replace(/<\?php/, "<?php foreach (['STDIN' => 'r', 'STDOUT' => 'w', 'STDERR' => 'w'] as $__k => $__m) if (!defined($__k)) define($__k, fopen('php://' . strtolower($__k), $__m)); unset($__k, $__m);");
+        if (stdin) php.inputString(stdin);
+        status('Running');
+        const rc = await php.run(code);
+        return rc === 0 || rc === undefined;
+      }
+    };
+  },
+  async scheme() {
+    status('Loading BiwaScheme');
+    fakeDom();
+    const B = (await import(CDN + 'biwascheme@0.8.3/release/biwascheme.mjs')).default;
+    B.Port.current_output = new B.Port.CustomOutput(s => out(s));
+    return {
+      run(code, stdin) {
+        B.Port.current_input = new B.Port.StringInput(stdin);
+        return new Promise(res => {
+          let done = false;
+          const fail = e => { if (done) return; done = true; err(String(e && e.message || e) + '\n'); res(false); };
+          try {
+            new B.Interpreter(fail).evaluate(code, v => {
+              if (done) return; done = true;
+              if (v !== undefined && v !== B.undef) info('⇒ ' + B.to_write(v) + '\n');
+              res(true);
+            });
+          } catch (e) { fail(e); }
+        });
+      }
+    };
+  },
+  async prolog() {
+    status('Loading Tau Prolog');
+    fakeDom();
+    importScripts(CDN + 'tau-prolog@0.3.4/modules/core.js', CDN + 'tau-prolog@0.3.4/modules/lists.js');
+    console.log = s => out(String(s)); console.error = s => err(String(s));
+    return {
+      async run(code) {
+        const S = pl.create(300000), queries = [];
+        const prog = code.replace(/^[ \t]*\?-([^\n]*)$/gm, (m, q) => { queries.push(q.replace(/%.*$/, '').trim().replace(/\.$/, '')); return ''; });
+        const fmtA = a => pl.format_answer(a, S);
+        const ok = await new Promise(r => S.consult(prog, { success: () => r(true), error: e => { err(fmtA(e) + '\n'); r(false); } }));
+        if (!ok) return false;
+        if (!queries.length) info('Program loaded. Add a line like  ?- goal.  to ask a query.\n');
+        let good = true;
+        for (const q of queries) {
+          info('?- ' + q + '.\n');
+          const qok = await new Promise(r => S.query(q + '.', { success: () => r(true), error: e => { err(fmtA(e) + '\n'); r(false); } }));
+          if (!qok) { good = false; continue; }
+          for (let n = 0; ; ) {
+            const a = await new Promise(r => S.answer({ success: x => r({ x }), fail: () => r({ f: 1 }), error: e => r({ e }), limit: () => r({ l: 1 }) }));
+            if (a.x) { out(fmtA(a.x) + '\n'); if (++n >= 50) { info('… first 50 answers shown\n'); break; } }
+            else if (a.f) { if (!n) out('false.\n'); break; }
+            else if (a.e) { err(fmtA(a.e) + '\n'); good = false; break; }
+            else { err('Stopped: too many inferences\n'); good = false; break; }
+          }
+          out('\n');
+        }
+        return good;
+      }
+    };
+  },
+  async brython() {
+    status('Loading Brython');
+    importScripts(CDN + 'brython@3.15.0/brython.min.js', CDN + 'brython@3.15.0/brython_stdlib.js');
+    const B = self.__BRYTHON__;
+    let reported = false;
+    console.log = s => out(s);
+    console.error = console.warn = s => { reported = true; err(String(s).replace(/File "[^"]*python_script_\d*"/g, 'File "main.py"').replace(/\n*$/, '\n')); };
+    return {
+      run(code, stdin) {
+        const rd = reader(stdin);
+        reported = false;
+        self.prompt = m => { if (m) out(m); const l = rd.line(); return l === null ? '' : l; };
+        try { B.runPythonSource(code, { name: '__main__' }); return true; }
+        catch (e) { if (!reported) err((e && e.__class__ ? e.__class__.__name__ : 'Error') + (e && e.message ? ': ' + e.message : '') + '\n'); return false; }
+      }
+    };
+  },
+  async jscpp() {
+    status('Loading the C/C++ interpreter');
+    fakeDom();
+    importScripts(CDN + '@live-codes/browser-compilers@0.22.12/dist/jscpp/JSCPP.es5.min.js');
+    return {
+      run(code, stdin) {
+        try {
+          const rc = JSCPP.run(code, stdin, { stdio: { write: s => out(s) }, unsigned_overflow: 'warn', maxTimeout: false });
+          if (rc) info('\nexit code ' + rc + '\n');
+          return rc === 0;
+        } catch (e) { err(String(e && e.message || e).replace(/\n*$/, '\n')); return false; }
+      }
+    };
+  },
+  async fengari() {
+    status('Loading Lua');
+    fakeDom();
+    importScripts(CDN + 'fengari-web@0.1.4/dist/fengari-web.js');
+    const prelude = 'local js = require "js"\n__jsw = function(s) js.global:__jsw(s) end\n__jsr = function() return js.global:__jsr() end\n__jsall = function() return js.global:__jsall() end\n' + LUA_PRELUDE;
+    return {
+      run(code, stdin) {
+        const rd = reader(stdin);
+        self.__jsw = s => out(String(s));
+        self.__jsr = () => rd.line() ?? undefined;
+        self.__jsall = () => rd.rest();
+        try { fengari.load(prelude, '=prelude')(); status('Running'); fengari.load(code, '=main.lua')(); return true; }
+        catch (e) { err(String(e && e.message || e).replace(/\n*$/, '\n')); return false; }
+      }
+    };
+  },
+  async bf() {
+    return {
+      run(code, stdin) {
+        const p = code.replace(/[^<>+\-.,[\]]/g, ''), jump = new Int32Array(p.length), st = [];
+        for (let i = 0; i < p.length; i++) {
+          if (p[i] === '[') st.push(i);
+          else if (p[i] === ']') { if (!st.length) { err('Unmatched ] (instruction ' + (i + 1) + ')\n'); return false; } const j = st.pop(); jump[i] = j; jump[j] = i; }
+        }
+        if (st.length) { err('Unmatched [ (instruction ' + (st.pop() + 1) + ')\n'); return false; }
+        const mem = new Uint8Array(30000), inp = new TextEncoder().encode(stdin), dec = new TextDecoder();
+        let ptr = 0, ii = 0, o = [];
+        for (let ip = 0; ip < p.length; ip++) {
+          switch (p.charCodeAt(ip)) {
+            case 62: ptr = ptr === 29999 ? 0 : ptr + 1; break;
+            case 60: ptr = ptr === 0 ? 29999 : ptr - 1; break;
+            case 43: mem[ptr]++; break;
+            case 45: mem[ptr]--; break;
+            case 46: o.push(mem[ptr]); if (o.length >= 4096) { out(dec.decode(new Uint8Array(o), { stream: true })); o = []; } break;
+            case 44: mem[ptr] = ii < inp.length ? inp[ii++] : 0; break;
+            case 91: if (!mem[ptr]) ip = jump[ip]; break;
+            case 93: if (mem[ptr]) ip = jump[ip]; break;
+          }
+        }
+        out(dec.decode(new Uint8Array(o)));
+        return true;
+      }
+    };
+  }
+};
+const ms = t => (t < 1000 ? Math.round(t) + ' ms' : (t / 1000).toFixed(2) + ' s');
+let engine = null;
+onmessage = async e => {
+  const m = e.data;
+  if (m.t !== 'run') return;
+  total = 0; cut = false;
+  let loadMs = 0;
+  try {
+    if (!engine) { const t = performance.now(); engine = await ENGINES[m.key](); loadMs = performance.now() - t; }
+  } catch (x) {
+    engine = null;
+    err('Could not load this language: ' + (x && x.message || x) + '\n');
+    flush(); postMessage({ t: 'done', ok: false, ms: 0, loadMs: 0 }); return;
+  }
+  status('Running');
+  const t0 = performance.now();
+  let r;
+  try { r = await engine.run(m.code, m.stdin, m.lang); } catch (x) { err(String(x && x.stack || x) + '\n'); r = false; }
+  const took = performance.now() - t0;
+  flush();
+  const o = r && typeof r === 'object' ? r : { ok: r !== false };
+  postMessage({ t: 'done', ok: o.ok, note: o.note || '', ms: took - (o.loadMs || 0), loadMs: loadMs + (o.loadMs || 0) });
+};
+</script>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closebrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/clike/clike.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/ruby/ruby.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/xml/xml.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/css/css.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/htmlmixed/htmlmixed.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/php/php.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/lua/lua.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/sql/sql.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/scheme/scheme.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/coffeescript/coffeescript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/brainfuck/brainfuck.min.js"></script>
+
+<script>
+{
+const CDN = 'https://cdn.jsdelivr.net/npm/';
+const L = [
+  { id: 'python', name: 'Python', file: 'main.py', mode: 'python', engine: 'python', eng: 'Pyodide 0.29 (CPython 3.13)', size: 5.5, lite: 'brython', liteEng: 'Brython 3.15 (Python 3 compiled to JavaScript)', liteSize: 1.4, liteNote: 'Most of the standard library; no compiled packages such as numpy.', note: 'Standard library included; numpy, pandas and other Pyodide packages load when you import them.', stdin: 'Ada\n5',
+    code: `# input() reads the next line from the Input box
+name = input()
+n = int(input())
+print(f"Hello, {name}!")
+
+from collections import Counter
+text = "the quick brown fox jumps over the lazy dog and the cat"
+for word, count in Counter(text.split()).most_common(n):
+    print(f"{word:>6}  {'█' * count} {count}")
+
+import sys
+print("Python", sys.version.split()[0])
+` },
+  { id: 'javascript', name: 'JavaScript', file: 'main.js', mode: 'javascript', engine: 'js', lite: 'js', eng: 'Your browser’s own engine', size: 0, note: 'input() and readline() read Input. Top-level await works.', stdin: 'Ada\n12',
+    code: `// input() reads the next line from the Input box
+const name = input();
+const n = Number(input());
+console.log(\`Hello, \${name}!\`);
+
+const fib = [0, 1];
+while (fib.length < n) fib.push(fib.at(-1) + fib.at(-2));
+console.log("Fibonacci:", fib.slice(0, n));
+
+// top-level await works
+await new Promise(r => setTimeout(r, 250));
+console.table([{ lang: "JS", year: 1995 }, { lang: "TS", year: 2012 }]);
+` },
+  { id: 'typescript', name: 'TypeScript', file: 'main.ts', mode: { name: 'javascript', typescript: true }, engine: 'typescript', lite: 'typescript', eng: 'TypeScript 5.9 compiler', size: 1.6, note: 'Types are stripped, not checked, then the code runs as JavaScript.', stdin: 'Ada',
+    code: `interface Item { name: string; price: number; qty: number }
+
+const basket: Item[] = [
+  { name: "Coffee", price: 4.2, qty: 2 },
+  { name: "Bagel", price: 2.5, qty: 3 },
+  { name: "Juice", price: 3.1, qty: 1 },
+];
+
+const total = (items: Item[]): number =>
+  items.reduce((sum, i) => sum + i.price * i.qty, 0);
+
+console.log(\`Hello, \${input() ?? "world"}!\`);
+for (const i of basket) {
+  console.log(\`\${i.name.padEnd(7)} \${i.qty} × £\${i.price.toFixed(2)}\`);
+}
+console.log(\`Total: £\${total(basket).toFixed(2)}\`);
+` },
+  { id: 'java', name: 'Java', file: 'Main.java', mode: 'text/x-java', engine: 'java', lite: null, eng: 'javac (OpenJDK 25) + TeaVM to WebAssembly', size: 4.4, note: 'Needs a recent browser (Chrome 119, Safari 18.2, Firefox 120 or later). Output appears when the program ends; 30 s limit. Records aren’t supported yet.', stdin: 'Ada\n10',
+    code: `import java.util.*;
+
+public class Main {
+    public static void main(String[] args) {
+        Scanner in = new Scanner(System.in);
+        String name = in.nextLine();
+        int n = Integer.parseInt(in.nextLine().trim());
+        System.out.println("Hello, " + name + "!");
+
+        List<Integer> primes = new ArrayList<>();
+        for (int i = 2; primes.size() < n; i++) {
+            boolean prime = true;
+            for (int p : primes) {
+                if (p * p > i) break;
+                if (i % p == 0) { prime = false; break; }
+            }
+            if (prime) primes.add(i);
+        }
+        System.out.println("First " + n + " primes: " + primes);
+    }
+}
+` },
+  { id: 'c', name: 'C', file: 'main.c', mode: 'text/x-csrc', engine: 'clang', lite: 'jscpp', liteEng: 'JSCPP interpreter', liteSize: 0.2, liteNote: 'A teaching interpreter for core C and C++ (no std::string, templates or STL). Its printf drops a space that follows a comma; cout is exact.', eng: 'Clang 22, run on WASI', size: 29, note: 'GNU C23. C and C++ share one download.', stdin: 'Ada\n12',
+    code: `#include <stdio.h>
+
+int main() {
+    char name[64];
+    int n = 0;
+    scanf("%s %d", name, &n);
+    printf("Hello %s!\\n", name);
+
+    int a = 0, b = 1;
+    printf("First %d Fibonacci numbers:", n);
+    for (int i = 0; i < n; i++) {
+        printf(" %d", a);
+        int t = a + b;
+        a = b;
+        b = t;
+    }
+    printf("\\n");
+    return 0;
+}
+` },
+  { id: 'cpp', name: 'C++', file: 'main.cpp', mode: 'text/x-c++src', engine: 'clang', lite: 'jscpp', liteEng: 'JSCPP interpreter', liteSize: 0.2, liteNote: 'A teaching interpreter for core C and C++ (no std::string, templates or STL). Its printf drops a space that follows a comma; cout is exact.', eng: 'Clang 22 with libc++, run on WASI', size: 29, note: 'GNU C++23. C and C++ share one download.', stdin: 'Ada\n6',
+    code: `#include <iostream>
+using namespace std;
+
+int square(int x) { return x * x; }
+
+int main() {
+    char name[64];
+    int n = 0;
+    cin >> name >> n;
+    cout << "Hello, " << name << "!" << endl;
+
+    cout << "Squares, largest first:";
+    for (int i = n; i >= 1; --i) cout << " " << square(i);
+    cout << endl;
+    return 0;
+}
+` },
+  { id: 'ruby', name: 'Ruby', file: 'main.rb', mode: 'ruby', engine: 'ruby', lite: null, eng: 'ruby.wasm (Ruby 3.4)', size: 9.1, note: 'gets reads Input. The standard library is included.', stdin: 'Ada\n8',
+    code: `name = gets.chomp
+n = gets.to_i
+puts "Hello, #{name}!"
+
+primes = (2..).lazy.select { |i| (2..Math.sqrt(i)).none? { |d| (i % d).zero? } }.first(n)
+puts "First #{n} primes: #{primes.join(', ')}"
+
+words = %w[apple banana cherry apple cherry apple]
+words.tally.sort_by { |_, count| -count }.each do |word, count|
+  puts "#{word.ljust(7)} #{'*' * count}"
+end
+puts "Ruby #{RUBY_VERSION}"
+` },
+  { id: 'php', name: 'PHP', file: 'index.php', mode: 'php', engine: 'php', lite: null, eng: 'php-wasm (PHP 8.4)', size: 3.5, note: 'Input is readable with fgets(STDIN).', stdin: 'Ada',
+    code: `<?php
+$name = trim((string) fgets(STDIN)) ?: 'world';
+echo "Hello, $name!\\n";
+
+$scores = ['Ada' => 92, 'Grace' => 88, 'Linus' => 75, 'Margaret' => 97];
+arsort($scores);
+foreach ($scores as $who => $score) {
+    printf("%-9s %3d %s\\n", $who, $score, str_repeat('#', intdiv($score, 10)));
+}
+echo 'PHP ', PHP_VERSION, "\\n";
+` },
+  { id: 'lua', name: 'Lua', file: 'main.lua', mode: 'lua', engine: 'lua', lite: 'fengari', liteEng: 'Fengari (Lua 5.3 in JavaScript)', liteSize: 0.1, liteNote: 'io.read() and io.lines() read Input.', eng: 'wasmoon (Lua 5.4)', size: 0.2, note: 'io.read() and io.lines() read Input.', stdin: 'Ada\n10',
+    code: `local name = io.read()
+local n = io.read("n")
+print("Hello, " .. name .. "!")
+
+local function fib(k)
+  if k < 2 then return k end
+  return fib(k - 1) + fib(k - 2)
+end
+
+local seq = {}
+for i = 0, n - 1 do seq[#seq + 1] = fib(i) end
+print("Fibonacci: " .. table.concat(seq, ", "))
+
+local stock = { apples = 3, pears = 5, plums = 2 }
+for fruit, count in pairs(stock) do print(fruit, count) end
+print(_VERSION)
+` },
+  { id: 'sql', name: 'SQL', file: 'query.sql', mode: 'text/x-sqlite', engine: 'sql', eng: 'SQLite 3 via sql.js', size: 0.7, lite: 'sql', note: 'A fresh in-memory database every run; each SELECT prints a table.', stdin: '',
+    code: `-- A fresh in-memory SQLite database every run
+CREATE TABLE orders (
+  id INTEGER PRIMARY KEY,
+  customer TEXT,
+  item TEXT,
+  qty INT,
+  price REAL
+);
+
+INSERT INTO orders (customer, item, qty, price) VALUES
+  ('Ada', 'Keyboard', 1, 49.00),
+  ('Ada', 'Cable', 3, 6.50),
+  ('Grace', 'Monitor', 2, 129.00),
+  ('Linus', 'Cable', 5, 6.50);
+
+SELECT customer,
+       COUNT(*) AS orders,
+       printf('%.2f', SUM(qty * price)) AS total
+FROM orders
+GROUP BY customer
+ORDER BY SUM(qty * price) DESC;
+` },
+  { id: 'scheme', name: 'Scheme', file: 'main.scm', mode: 'scheme', engine: 'scheme', lite: 'scheme', eng: 'BiwaScheme 0.8', size: 0.1, note: 'Mostly R6RS. The last value is shown after ⇒.', stdin: '',
+    code: `; display prints, newline ends the line
+(define (fact n)
+  (if (= n 0) 1 (* n (fact (- n 1)))))
+
+(define (range a b)
+  (if (>= a b) '() (cons a (range (+ a 1) b))))
+
+(display "10! = ") (display (fact 10)) (newline)
+(display (map (lambda (x) (* x x)) (range 1 11))) (newline)
+
+(define stock '((apples . 3) (pears . 5) (plums . 2)))
+(apply + (map cdr stock))
+` },
+  { id: 'prolog', name: 'Prolog', file: 'main.pl', mode: null, engine: 'prolog', lite: 'prolog', eng: 'Tau Prolog 0.3', size: 0.1, note: 'Write facts and rules; each line starting with ?- is a query.', stdin: '',
+    code: `:- use_module(library(lists)).
+
+parent(tom, bob).
+parent(tom, liz).
+parent(bob, ann).
+parent(bob, pat).
+parent(pat, jim).
+
+grandparent(X, Z) :- parent(X, Y), parent(Y, Z).
+ancestor(X, Y) :- parent(X, Y).
+ancestor(X, Y) :- parent(X, Z), ancestor(Z, Y).
+
+?- grandparent(tom, Who).
+?- ancestor(A, jim).
+?- findall(C, parent(bob, C), Kids), length(Kids, N).
+` },
+  { id: 'coffeescript', name: 'CoffeeScript', file: 'main.coffee', mode: 'coffeescript', engine: 'coffee', lite: 'coffee', eng: 'CoffeeScript 2.7 compiler', size: 0.1, note: 'Compiles to JavaScript, then runs. input() reads Input.', stdin: 'Ada',
+    code: `name = input() ? 'world'
+console.log "Hello, #{name}!"
+
+square = (x) -> x * x
+console.log (square n for n in [1..10])
+
+fruits = ['apple', 'banana', 'cherry']
+console.log "#{i + 1}. #{fruit}" for fruit, i in fruits
+` },
+  { id: 'brainfuck', name: 'Brainfuck', file: 'main.bf', mode: 'brainfuck', engine: 'bf', lite: 'bf', eng: 'Built into this page', size: 0, note: '30,000 byte cells. Only < > + - . , [ ] are code; everything else is a comment.', stdin: '',
+    code: `Hello World in eight symbols
+
+++++++++[>++++[>++>+++>+++>+<<<<-]>+>+>->>+[<]<-]
+>>.>---.+++++++..+++.>>.<-.<.+++.------.--------.>>+.>++.
+` }
+];
+const byId = Object.fromEntries(L.map(l => [l.id, l]));
+/* Some hosts (Claude's artifact viewer among them) let a page load scripts from CDNs but not download
+   files with fetch. The WebAssembly toolchains need fetch, so probe once and fall back to JavaScript engines. */
+let FULL = null;
+const probe = fetch(CDN + 'sql.js@1.16.0/package.json', { cache: 'force-cache' }).then(r => r.ok, () => false).then(v => { FULL = v; renderMode(); return v; });
+const keyOf = l => (FULL === false ? l.lite : l.engine);
+const facts = l => (FULL === false ? (l.lite ? { eng: l.liteEng || l.eng, size: l.liteSize ?? l.size, note: l.liteNote || l.note } : { eng: 'Not in this copy', size: null, note: 'Needs the full engines: open this page from your own web server or computer.' }) : { eng: l.eng, size: l.size, note: l.note });
+const sizeText = n => (n === null ? '—' : n ? (n >= 1 ? 'about ' + n + ' MB' : 'under 1 MB') : 'none');
+const $ = s => document.querySelector(s);
+const store = {
+  get(k) { try { return localStorage.getItem('polyglot1:' + k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem('polyglot1:' + k, v); } catch (e) {} }
+};
+const mb = n => (n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' kB');
+const dur = t => (t < 1000 ? Math.round(t) + ' ms' : (t / 1000).toFixed(t < 10000 ? 2 : 1) + ' s');
+const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+$('#kbd').textContent = mac ? '⌘ Enter' : 'Ctrl+Enter';
+
+/* language rail and engine table */
+$('#rail').innerHTML = L.map(l => `<button class="chip" role="tab" type="button" id="tab-${l.id}" data-id="${l.id}" aria-selected="false">${l.name}</button>`).join('');
+function renderMode() {
+  $('#engines').innerHTML = L.map(l => { const f = facts(l); return `<tr><td><b>${l.name}</b></td><td>${f.eng}</td><td class="num">${sizeText(f.size)}</td><td>${f.note}</td></tr>`; }).join('');
+  for (const b of document.querySelectorAll('.chip')) b.classList.toggle('off', FULL === false && !byId[b.dataset.id].lite);
+  $('#mode').textContent = FULL === false
+    ? 'Sandbox mode. This copy is hosted where pages can’t download large files, so Python runs on Brython, C and C++ on an interpreter, and Java, Ruby and PHP are switched off. Open the same HTML file from any ordinary web server, or from your computer, and it switches to the full engines: CPython, Clang, javac, Ruby 3.4 and PHP 8.4.'
+    : FULL ? 'Full engines: real CPython, Clang, javac, Ruby 3.4 and PHP 8.4 are available here.' : '';
+  if (cur) { const c = cur; cur = null; select(c.id); }
+}
+
+/* editor */
+const ta = $('#code');
+let cm = null;
+if (window.CodeMirror) {
+  cm = CodeMirror.fromTextArea(ta, {
+    lineNumbers: true, indentUnit: 4, tabSize: 4, matchBrackets: true, autoCloseBrackets: true, lineWrapping: false,
+    extraKeys: { 'Ctrl-Enter': () => run(), 'Cmd-Enter': () => run(), Tab: c => (c.somethingSelected() ? c.indentSelection('add') : c.replaceSelection(' '.repeat(c.getOption('indentUnit')), 'end')) }
+  });
+  cm.on('change', () => saveSoon());
+} else ta.addEventListener('input', () => saveSoon());
+const getCode = () => (cm ? cm.getValue() : ta.value);
+const setCode = v => { if (cm) { cm.setValue(v); cm.clearHistory(); } else ta.value = v; };
+const stdinEl = $('#stdin');
+stdinEl.addEventListener('input', () => saveSoon());
+let cur = null, saveT = 0;
+function saveSoon() { clearTimeout(saveT); saveT = setTimeout(save, 300); }
+function save() { if (!cur) return; store.set('code:' + cur.id, getCode()); store.set('stdin:' + cur.id, stdinEl.value); }
+
+function select(id, focus) {
+  const l = byId[id] || L[0];
+  if (cur && cur.id === l.id) return;
+  if (cur) { clearTimeout(saveT); save(); }
+  cur = l;
+  for (const b of document.querySelectorAll('.chip')) b.setAttribute('aria-selected', String(b.dataset.id === l.id));
+  $('#fname').textContent = l.file;
+  const f = facts(l);
+  $('#enote').textContent = f.eng;
+  const indent = ['ruby', 'lua', 'typescript', 'javascript', 'coffeescript', 'scheme', 'prolog', 'sql'].includes(l.id) ? 2 : 4;
+  if (cm) { cm.setOption('mode', l.mode || 'text/plain'); cm.setOption('indentUnit', indent); cm.setOption('tabSize', indent); }
+  setCode(store.get('code:' + l.id) ?? l.code);
+  const si = store.get('stdin:' + l.id);
+  stdinEl.value = si ?? l.stdin;
+  store.set('lang', l.id);
+  if (location.hash !== '#' + l.id) history.replaceState(null, '', '#' + l.id);
+  undoCode = null; $('#reset').textContent = 'Example';
+  if (!busy) setStatus('', FULL === false && !l.lite ? 'Not available in this copy · see the note below' : 'Ready · ' + (f.size ? (f.size >= 1 ? 'first run downloads about ' + f.size + ' MB' : 'small download on first run') : 'nothing to download'));
+  if (focus) document.getElementById('tab-' + l.id).scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+$('#rail').addEventListener('click', e => { const b = e.target.closest('.chip'); if (b) select(b.dataset.id); });
+$('#rail').addEventListener('keydown', e => {
+  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+  const i = L.indexOf(cur), n = L[(i + (e.key === 'ArrowRight' ? 1 : L.length - 1)) % L.length];
+  select(n.id, true); document.getElementById('tab-' + n.id).focus(); e.preventDefault();
+});
+addEventListener('hashchange', () => { const id = location.hash.slice(1); if (byId[id]) select(id, true); });
+
+/* output */
+const outEl = $('#out');
+let q = [], qr = 0, lastK = 'o', lastCh = '\n';
+function write(s, k) {
+  if (!s) return;
+  s = String(s);
+  if (k !== 'o' && lastK === 'o' && lastCh !== '\n') s = '\n' + s;
+  lastK = k; lastCh = s.slice(-1);
+  q.push([s, k]); if (!qr) qr = requestAnimationFrame(flushOut);
+}
+function flushOut() {
+  qr = 0;
+  const stick = outEl.scrollHeight - outEl.scrollTop - outEl.clientHeight < 40;
+  const frag = document.createDocumentFragment();
+  for (const [s, k] of q) { if (k === 'o') frag.append(s); else { const sp = document.createElement('span'); sp.className = k; sp.textContent = s; frag.append(sp); } }
+  q = []; outEl.append(frag);
+  if (stick) outEl.scrollTop = outEl.scrollHeight;
+}
+function clearOut() { q = []; outEl.textContent = ''; lastK = 'o'; lastCh = '\n'; }
+
+/* status */
+const statusEl = $('#status'), stext = $('#stext');
+function setStatus(cls, text) { statusEl.className = 'status ' + cls; stext.textContent = text; }
+let busy = false, phase = '', bytes = 0, t0 = 0, tick = 0;
+function renderBusy() {
+  const s = (performance.now() - t0) / 1000;
+  setStatus('busy', phase + (bytes ? ' · ' + mb(bytes) + ' received' : '') + ' · ' + s.toFixed(1) + ' s');
+}
+const ctx = { status: s => { phase = s; renderBusy(); }, bytes: n => { bytes = n; } };
+
+/* engines */
+let wurl = null;
+class WorkerEngine {
+  constructor(key) { this.key = key; this.w = null; this.res = null; }
+  run(code, stdin, lang) {
+    if (!this.w) {
+      wurl = wurl || URL.createObjectURL(new Blob([$('#wsrc').textContent], { type: 'text/javascript' }));
+      this.w = new Worker(wurl);
+      this.w.onmessage = e => {
+        const m = e.data;
+        if (m.t === 'out') write(m.s, m.k);
+        else if (m.t === 'status') ctx.status(m.s);
+        else if (m.t === 'bytes') ctx.bytes(m.n);
+        else if (m.t === 'done') this.finish(m);
+      };
+      this.w.onerror = e => { e.preventDefault(); write((e.message || 'The engine crashed') + '\n', 'e'); this.finish({ ok: false, ms: 0 }); };
+    }
+    return new Promise(res => { this.res = res; this.w.postMessage({ t: 'run', key: this.key, code, stdin, lang }); });
+  }
+  finish(m) { const r = this.res; this.res = null; if (r) r(m); }
+  kill() { if (this.w) { this.w.terminate(); this.w = null; } this.finish(null); }
+}
+function loadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not download ' + src.split('/').slice(4, 6).join('/'))); document.head.append(s); });
+}
+function prepJava(src) {
+  let main = 'Main';
+  const at = src.search(/static\s+void\s+main\s*\(/);
+  if (at >= 0) { const cs = [...src.slice(0, at).matchAll(/\b(?:class|record|enum|interface)\s+([A-Za-z_$][\w$]*)/g)]; if (cs.length) main = cs[cs.length - 1][1]; }
+  /* the source is compiled as Main.java, so a public class with another name drops its "public" */
+  src = src.replace(/\bpublic\s+((?:(?:final|abstract|sealed|strictfp)\s+)*(?:class|interface|enum|record)\s+)(?!Main\b)/g, '$1');
+  return { src, main };
+}
+const JSTAGE = { init: 'Starting the Java toolchain', compile: 'Compiling with javac', generate: 'Translating to WebAssembly', run: 'Running' };
+const javaEngine = {
+  rt: null, gen: 0, res: null,
+  async run(code, stdin) {
+    const g = ++this.gen;
+    return new Promise(async res => {
+      this.res = res;
+      let loadMs = 0;
+      try {
+        if (!this.rt) {
+          const t = performance.now();
+          ctx.status('Loading the Java toolchain');
+          if (!window.JavaWasm) await loadScript(CDN + '@live-codes/java-wasm@0.1.0/dist/java-wasm.iife.js');
+          this.rt = await JavaWasm.createRuntime({ baseUrl: CDN + '@live-codes/java-wasm@0.1.0/dist/', onProgress: p => { if (g === this.gen) ctx.status(JSTAGE[p.stage] || p.stage); } });
+          loadMs = performance.now() - t;
+        }
+        if (g !== this.gen) return;
+        const { src, main } = prepJava(code);
+        const t1 = performance.now();
+        const r = await this.rt.run(src, { input: stdin, mainClass: main });
+        if (g !== this.gen) return;
+        if (r.stdout) write(r.stdout, 'o');
+        let se = r.stderr || '';
+        if (/wasm-function|RuntimeError/.test(se)) se = se.split('\n').filter(x => !/^\s+at /.test(x)).join('\n').replace(/\n*$/, '\n') + '\nThe Java toolchain crashed while translating this program to WebAssembly. It handles most of java.lang and java.util, but not records and some newer APIs; try a plain class instead.\n';
+        if (se) write(se.replace(/\n*$/, '\n'), 'e');
+        const note = r.compileMs != null ? 'javac ' + dur(r.compileMs) + (r.generateMs != null ? ', TeaVM ' + dur(r.generateMs) : '') + (r.runMs != null ? ', run ' + dur(r.runMs) : '') : '';
+        this.done({ ok: r.ok, ms: performance.now() - t1, loadMs, note });
+      } catch (e) {
+        if (g !== this.gen) return;
+        this.rt = null;
+        write('Could not run Java: ' + (e.message || e) + '\n', 'e');
+        this.done({ ok: false, ms: 0, loadMs });
+      }
+    });
+  },
+  done(m) { const r = this.res; this.res = null; if (r) r(m); },
+  kill() { this.gen++; if (this.rt) { try { this.rt.destroy(); } catch (e) {} this.rt = null; } this.done(null); }
+};
+const engines = {};
+const engineFor = key => (key === 'java' ? javaEngine : (engines[key] = engines[key] || new WorkerEngine(key)));
+
+/* run / stop */
+const runBtn = $('#run'), stopBtn = $('#stop');
+let active = null;
+async function run() {
+  if (busy) return;
+  save();
+  busy = true;
+  await probe;
+  busy = false;
+  const l = cur, key = keyOf(l);
+  if (!key) {
+    clearOut(); $('#onote').textContent = l.name;
+    write(l.name + ' needs a WebAssembly toolchain that this hosted copy isn’t allowed to download.\nSave this page’s HTML and open it from any web server or from your computer to run ' + l.name + ' there.\n', 'i');
+    setStatus('bad', 'Not available in this copy');
+    return;
+  }
+  const eng = engineFor(key);
+  busy = true; active = eng; phase = 'Starting'; bytes = 0; t0 = performance.now();
+  runBtn.disabled = true; stopBtn.disabled = false;
+  clearOut();
+  $('#onote').textContent = l.name + ' · ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  renderBusy(); tick = setInterval(renderBusy, 100);
+  if (matchMedia('(max-width: 900px)').matches) outEl.closest('.card').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  const m = await eng.run(getCode(), stdinEl.value, l.id);
+  if (active !== eng) return;
+  clearInterval(tick); busy = false; active = null;
+  runBtn.disabled = false; stopBtn.disabled = true;
+  if (!m) { setStatus('bad', 'Stopped after ' + dur(performance.now() - t0)); write('\n■ stopped\n', 'i'); return; }
+  if (!outEl.textContent && !q.length) write('(no output)\n', 'i');
+  const extra = [m.note, m.loadMs > 300 ? l.name + ' loaded in ' + dur(m.loadMs) : ''].filter(Boolean).join(' · ');
+  setStatus(m.ok ? 'ok' : 'bad', (m.ok ? 'Finished in ' : 'Ended with an error after ') + dur(m.ms) + (extra ? ' · ' + extra : ''));
+}
+function stop() {
+  if (!busy || !active) return;
+  const eng = active;
+  active = null; busy = false; clearInterval(tick);
+  runBtn.disabled = false; stopBtn.disabled = true;
+  setStatus('bad', 'Stopped after ' + dur(performance.now() - t0) + ' · the engine restarts on the next run');
+  write('\n■ stopped\n', 'i');
+  eng.kill();
+}
+runBtn.addEventListener('click', run);
+stopBtn.addEventListener('click', stop);
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); run(); } });
+
+/* toolbar buttons */
+let undoCode = null, undoT = 0;
+$('#reset').addEventListener('click', () => {
+  const b = $('#reset');
+  clearTimeout(undoT);
+  if (undoCode !== null) { setCode(undoCode); undoCode = null; b.textContent = 'Example'; saveSoon(); return; }
+  undoCode = getCode();
+  setCode(cur.code); stdinEl.value = cur.stdin; saveSoon();
+  b.textContent = 'Undo';
+  undoT = setTimeout(() => { undoCode = null; b.textContent = 'Example'; }, 8000);
+});
+async function copyText(btn, text) {
+  const was = btn.textContent;
+  try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied'; } catch (e) { btn.textContent = 'Copy blocked'; }
+  setTimeout(() => { btn.textContent = was; }, 1500);
+}
+$('#copy').addEventListener('click', e => copyText(e.currentTarget, getCode()));
+$('#ocopy').addEventListener('click', e => copyText(e.currentTarget, outEl.textContent));
+$('#clear').addEventListener('click', () => { clearOut(); $('#onote').textContent = ''; });
+const wrapBtn = $('#wrap');
+function setWrap(on) { wrapBtn.setAttribute('aria-pressed', String(on)); outEl.classList.toggle('nowrap', !on); store.set('wrap', on ? '1' : '0'); }
+wrapBtn.addEventListener('click', () => setWrap(wrapBtn.getAttribute('aria-pressed') !== 'true'));
+setWrap(store.get('wrap') !== '0');
+addEventListener('pagehide', save);
+
+renderMode();
+select(byId[location.hash.slice(1)] ? location.hash.slice(1) : store.get('lang') || 'python');
+}
+</script>
+</body>
+</html>
